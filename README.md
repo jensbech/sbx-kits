@@ -1,6 +1,6 @@
 # sbx-kits
 
-My kits and declarations for [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`).
+Kits and declarations for [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`).
 
 - `kits/t3code`: [T3 Code](https://github.com/pingdotgg/t3code) on port 3773 in the sandbox.
 - `kits/tailscale`: the sandbox as its own tailnet node, serving T3 Code at `https://<sandbox>.<tailnet>.ts.net`. `tailnet help` inside lists its commands.
