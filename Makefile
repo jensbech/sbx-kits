@@ -1,14 +1,22 @@
 begin := \# >>> sbx-kits >>>
 end := \# <<< sbx-kits <<<
-rc = $${RC:-$$(case "$${SHELL:-}" in *zsh) echo $$HOME/.zshrc ;; *) echo $$HOME/.bashrc ;; esac)}
+find_rc = rc="$(RC)"; if [ -z "$$rc" ]; then case "$${SHELL:-}" in *zsh) rc="$$HOME/.zshrc" ;; *) rc="$$HOME/.bashrc" ;; esac; fi
 
-.PHONY: alias unalias check smoke
+.DEFAULT_GOAL := help
+.PHONY: help alias unalias check smoke
+
+help:
+	@printf '%s\n' \
+	  'make alias     add sbxk to ~/.zshrc or ~/.bashrc (RC=<file> for another), pointing at this checkout' \
+	  'make unalias   remove it' \
+	  'make check     tests/kits.sh' \
+	  'make smoke     tests/smoke.sh (creates and removes a real sandbox)'
 
 alias: unalias
-	@rc="$(rc)"; printf '%s\n' '$(begin)' 'export SBX_KITS="$(CURDIR)"' '. "$$SBX_KITS/sbxk.sh"' '$(end)' >>"$$rc" && echo "Added sbxk to $$rc; open a new shell or run: . $$rc"
+	@$(find_rc); printf '%s\n' '$(begin)' 'export SBX_KITS="$(CURDIR)"' '. "$$SBX_KITS/sbxk.sh"' '$(end)' >>"$$rc" && echo "Added sbxk to $$rc; open a new shell or run: . $$rc"
 
 unalias:
-	@rc="$(rc)"; [ ! -f "$$rc" ] || { sed -i.bak '/^# >>> sbx-kits >>>$$/,/^# <<< sbx-kits <<<$$/d' "$$rc" && rm -f "$$rc.bak"; }
+	@$(find_rc); [ ! -f "$$rc" ] || { sed -i.bak '/^# >>> sbx-kits >>>$$/,/^# <<< sbx-kits <<<$$/d' "$$rc" && rm -f "$$rc.bak"; }
 
 check:
 	tests/kits.sh
