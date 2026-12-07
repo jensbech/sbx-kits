@@ -13,6 +13,10 @@ args:
     description: ACL tags; empty joins untagged
 
 kits:
+  - source: docker.io/sbx/claude:latest
+    args:
+      model: opus
+      reasoningEffort: high
   - ../../kits/t3code
   - source: ../../kits/tailscale
     args:

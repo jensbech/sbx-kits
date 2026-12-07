@@ -9,6 +9,10 @@ args:
     description: Host port for T3 Code
 
 kits:
+  - source: docker.io/sbx/claude:latest
+    args:
+      model: opus
+      reasoningEffort: high
   - ../../kits/t3code
 
 ports:

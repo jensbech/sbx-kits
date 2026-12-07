@@ -4,7 +4,7 @@ Kits and declarations for [Docker Sandboxes](https://docs.docker.com/ai/sandboxe
 
 - `kits/t3code`: [T3 Code](https://github.com/pingdotgg/t3code) on port 3773 in the sandbox.
 - `kits/tailscale`: the sandbox as its own tailnet node, serving T3 Code at `https://<sandbox>.<tailnet>.ts.net`. `tailnet help` inside lists its commands.
-- `envs/t3-local`, `envs/t3-tailnet`: declarations (host ports 3773, 3774).
+- `envs/t3-local`, `envs/t3-tailnet`: declarations (host ports 3773, 3774), with Claude on `opus` and `high` effort.
 
 ## Commands
 
@@ -28,7 +28,7 @@ sbxk rm my-box
 
 If the declaration's host port is taken, `sbxk` picks the next free one and prints it.
 
-Without a declaration (`claude` is itself a kit, `docker.io/sbx/claude:latest`; its arguments only work here, not in a declaration):
+The agent is a kit too: `claude` is `docker.io/sbx/claude:latest`, and the declarations set its `model` and `reasoningEffort` in `kits:`. Override them with `--kit-arg claude.model=sonnet`. Without a declaration:
 
 ```bash
 sbx create claude --name my-box -p 3780:3773 \

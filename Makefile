@@ -13,7 +13,7 @@ help:
 	  'make smoke     tests/smoke.sh (creates and removes a real sandbox)'
 
 alias: unalias
-	@$(find_rc); printf '%s\n' '$(begin)' 'export SBX_KITS="$(CURDIR)"' '. "$$SBX_KITS/sbxk.sh"' '$(end)' >>"$$rc" && echo "Added sbxk to $$rc; open a new shell or run: . $$rc"
+	@$(find_rc); printf '%s\n' '$(begin)' 'export SBX_KITS="$(CURDIR)"' 'sbxk() { . "$$SBX_KITS/sbxk.sh" && _sbxk "$$@"; }' '$(end)' >>"$$rc" && echo "Added sbxk to $$rc; open a new shell or run: . $$rc"
 
 unalias:
 	@$(find_rc); [ ! -f "$$rc" ] || { tmp="$$(mktemp)" && sed '/^# >>> sbx-kits >>>$$/,/^# <<< sbx-kits <<<$$/d' "$$rc" >"$$tmp" && cat "$$tmp" >"$$rc"; rm -f "$$tmp"; }

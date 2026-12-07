@@ -7,7 +7,7 @@ _sbxk_port_taken() {
   return 1
 }
 
-sbxk() {
+_sbxk() {
   if [ $# -lt 2 ]; then
     printf 'sbxk create|plan|rm <sandbox> [env] [sbx env args]   envs:' >&2
     local e
