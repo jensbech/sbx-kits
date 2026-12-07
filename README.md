@@ -26,6 +26,8 @@ sbxk create my-box t3-local --env-arg t3Port=3780    # another declaration and h
 sbxk rm my-box
 ```
 
+If the declaration's host port is taken, `sbxk` picks the next free one and prints it.
+
 Without a declaration (`claude` is itself a kit, `docker.io/sbx/claude:latest`; its arguments only work here, not in a declaration):
 
 ```bash
