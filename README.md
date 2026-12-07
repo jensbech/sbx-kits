@@ -9,13 +9,13 @@ Kits and declarations for [Docker Sandboxes](https://docs.docker.com/ai/sandboxe
 ## Commands
 
 ```bash
-sbx env create envs/t3-tailnet               # --env-arg t3Port=3780 for another host port
-sbx exec -it t3-tailnet tailnet              # log in to the tailnet
-sbx exec -it t3-tailnet tailnet qr           # pair a phone over the tailnet
-sbx exec t3-tailnet t3 auth pairing create --base-dir /home/agent/.t3code --base-url http://localhost:3774   # pair this browser
-sbx exec -it t3-tailnet bash                 # shell
-sbx stop t3-tailnet
-sbx env rm envs/t3-tailnet                   # logs out of the tailnet, then removes the sandbox
+sbx env create --name my-box envs/t3-tailnet  # my-box: any sandbox name; --env-arg t3Port=3780 for another host port
+sbx exec -it my-box tailnet                    # log in to the tailnet
+sbx exec -it my-box tailnet qr                 # pair a phone over the tailnet
+sbx exec my-box t3 auth pairing create --base-dir /home/agent/.t3code --base-url http://localhost:3774   # pair this browser
+sbx exec -it my-box bash                       # shell
+sbx stop my-box
+sbx env rm --name my-box envs/t3-tailnet       # logs out of the tailnet, then removes the sandbox
 ```
 
 Without a declaration (`claude` is itself a kit, `docker.io/sbx/claude:latest`; its arguments only work here, not in a declaration):
