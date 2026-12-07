@@ -16,7 +16,7 @@ alias: unalias
 	@$(find_rc); printf '%s\n' '$(begin)' 'export SBX_KITS="$(CURDIR)"' '. "$$SBX_KITS/sbxk.sh"' '$(end)' >>"$$rc" && echo "Added sbxk to $$rc; open a new shell or run: . $$rc"
 
 unalias:
-	@$(find_rc); [ ! -f "$$rc" ] || { sed -i.bak '/^# >>> sbx-kits >>>$$/,/^# <<< sbx-kits <<<$$/d' "$$rc" && rm -f "$$rc.bak"; }
+	@$(find_rc); [ ! -f "$$rc" ] || { tmp="$$(mktemp)" && sed '/^# >>> sbx-kits >>>$$/,/^# <<< sbx-kits <<<$$/d' "$$rc" >"$$tmp" && cat "$$tmp" >"$$rc"; rm -f "$$tmp"; }
 
 check:
 	tests/kits.sh
