@@ -1,0 +1,87 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: T3 Code
+description: T3 Code on port 3773
+sourceUrl: https://github.com/jensbech/sbx-kits
+
+args:
+  version:
+    default: "0.1.14"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: T3 Code release to install
+  sha256Arm64:
+    default: "33044030a98677fd09fc47eb2ad01eea166c53416be25fe46269c97fe27c82af"
+    pattern: '^([0-9a-f]{64})?$'
+    description: SHA-256 of the linux-arm64 tarball; empty skips the check
+  sha256X64:
+    default: "fa7dac81fc43fe23a0fca9aff1dfbbd3aee1c34de8081a5c3055246153ced0d2"
+    pattern: '^([0-9a-f]{64})?$'
+    description: SHA-256 of the linux-x64 tarball; empty skips the check
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      install:
+        allow:
+          - github.com
+          - release-assets.githubusercontent.com
+          - objects.githubusercontent.com
+
+  - type: com.docker.sandbox/long-running@1
+
+  - type: com.docker.sandbox/port@1
+    config:
+      name: t3code
+      container: 3773
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - description: Install T3 Code
+          user: "0"
+          command: |
+            set -eu
+            case "$(uname -m)" in
+              x86_64) arch=x64; want='${{ kit.args.sha256X64 }}' ;;
+              aarch64 | arm64) arch=arm64; want='${{ kit.args.sha256Arm64 }}' ;;
+              *) echo "T3 Code: unsupported architecture $(uname -m)" >&2; exit 1 ;;
+            esac
+            name="t3-${{ kit.args.version }}-linux-${arch}"
+            tmp="$(mktemp -d)"
+            trap 'rm -rf "$tmp"' EXIT
+            curl -fsSL --retry 4 --retry-delay 2 -o "$tmp/t3.tar.gz" "https://github.com/pingdotgg/t3code/releases/download/v${{ kit.args.version }}/$name.tar.gz"
+            if [ -n "$want" ]; then
+              got="$(sha256sum "$tmp/t3.tar.gz" | cut -d' ' -f1)"
+              if [ "$got" != "$want" ]; then
+                echo "T3 Code: $name.tar.gz has SHA-256 $got, expected $want." >&2
+                echo "Changed version? Update sha256Arm64 and sha256X64 too." >&2
+                exit 1
+              fi
+              echo "T3 Code: $name.tar.gz SHA-256 verified" >&2
+            else
+              echo "T3 Code: no sha256, not checking the download" >&2
+            fi
+            tar -xzf "$tmp/t3.tar.gz" -C "$tmp"
+            rm -rf /opt/t3code.new
+            mv "$tmp/$name" /opt/t3code.new
+            chown -R root:root /opt/t3code.new
+            chmod -R a+rX /opt/t3code.new
+            rm -rf /opt/t3code
+            mv /opt/t3code.new /opt/t3code
+            ln -sf /opt/t3code/t3 /usr/local/bin/t3
+            t3 --version
+      startup:
+        - description: Serve T3 Code on port 3773
+          background: true
+          command: |
+            mkdir -p "$HOME/.t3code"
+            chmod 0700 "$HOME/.t3code"
+            log="$HOME/.t3code/serve.log"
+            while :; do
+              [ "$(wc -c 2>/dev/null <"$log" || echo 0)" -lt 5000000 ] || mv -f "$log" "$log.1"
+              touch "$log"
+              chmod 0600 "$log"
+              t3 serve --host 0.0.0.0 --port 3773 --no-browser --base-dir "$HOME/.t3code" "${WORKSPACE_DIR:-$HOME/workspace}" >>"$log" 2>&1
+              sleep 3
+            done

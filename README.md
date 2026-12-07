@@ -1,0 +1,69 @@
+# sbx-kits
+
+My kits and declarations for [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`).
+
+- `kits/t3code`: [T3 Code](https://github.com/pingdotgg/t3code) on port 3773 in the sandbox.
+- `kits/tailscale`: the sandbox as its own tailnet node, serving T3 Code at `https://<sandbox>.<tailnet>.ts.net`. `tailnet help` inside lists its commands.
+- `envs/t3-local`, `envs/t3-tailnet`: declarations (host ports 3773, 3774).
+
+## Commands
+
+```bash
+sbx env create envs/t3-tailnet               # --env-arg t3Port=3780 for another host port
+sbx exec -it t3-tailnet tailnet              # log in to the tailnet
+sbx exec -it t3-tailnet tailnet qr           # pair a phone over the tailnet
+sbx exec t3-tailnet t3 auth pairing create --base-dir /home/agent/.t3code --base-url http://localhost:3774   # pair this browser
+sbx exec -it t3-tailnet bash                 # shell
+sbx stop t3-tailnet
+sbx env rm envs/t3-tailnet                   # logs out of the tailnet, then removes the sandbox
+```
+
+Without a declaration (`claude` is itself a kit, `docker.io/sbx/claude:latest`; its arguments only work here, not in a declaration):
+
+```bash
+sbx create claude --name my-box -p 3780:3773 \
+  --kit-arg claude.model=opus --kit-arg claude.reasoningEffort=high \
+  --kit ./kits/t3code --kit ./kits/tailscale
+```
+
+From GitHub, after allowing the repo as a kit source once:
+
+```bash
+sbx settings set kit.allowedSources '["docker.io/","dhi.io/","github.com/jensbech/sbx-kits"]'
+sbx create claude --name my-box -p 3780:3773 \
+  --kit-arg claude.model=opus --kit-arg claude.reasoningEffort=high \
+  --kit "git+https://github.com/jensbech/sbx-kits#ref=main&dir=kits/t3code" \
+  --kit "git+https://github.com/jensbech/sbx-kits#ref=main&dir=kits/tailscale"
+```
+
+Before a plain `sbx rm`, run `sbx exec my-box tailnet logout`, or the node stays in your tailnet.
+
+## Kit arguments
+
+| Kit | Argument | Default |
+| --- | --- | --- |
+| claude | `model` | Claude Code's default |
+| claude | `reasoningEffort` | Claude Code's default (`low` … `max`, `auto`) |
+| tailscale | `tags` | `tag:warp` (empty: untagged) |
+| tailscale | `servePort` | `3773` (empty: serve nothing) |
+| tailscale | `hostname` | the sandbox name |
+| t3code, tailscale | `version`, `sha256…` | pinned; change together |
+
+## Tailnet policy
+
+Remove the allow-all rule, then:
+
+```json
+"tagOwners": { "tag:warp": ["autogroup:admin"] },
+"acls": [
+  { "action": "accept", "src": ["autogroup:member"], "dst": ["tag:warp:443"] }
+]
+```
+
+HTTPS needs MagicDNS and HTTPS certificates; without them use port 80. UDP is blocked, so traffic uses Tailscale's relays.
+
+## Development
+
+- After editing `kits/tailscale/tailnet`, run `kits/embed-tailnet.sh`.
+- `tests/kits.sh`: shellcheck, kit validation, env plans, pinned checksums. CI runs it.
+- `tests/smoke.sh`: end to end on a real sandbox.

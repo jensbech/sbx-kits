@@ -1,0 +1,647 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: mixin
+displayName: Tailscale
+description: The sandbox as its own tailnet node, serving a port (T3 Code by default)
+sourceUrl: https://github.com/jensbech/sbx-kits
+
+args:
+  version:
+    default: "1.106.4"
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'
+    description: Tailscale release to install
+  sha256Arm64:
+    default: "60f9338104b1fef6cb1a9bfc2343ada46af245f31ec725851df267b8fa4d987d"
+    pattern: '^([0-9a-f]{64})?$'
+    description: SHA-256 of the arm64 tarball; empty uses the published one
+  sha256Amd64:
+    default: "b2ed0c7b6109669d690ceef57e9112a0fc24f45c5cafacdc2ae999a91d1050f1"
+    pattern: '^([0-9a-f]{64})?$'
+    description: SHA-256 of the amd64 tarball; empty uses the published one
+  tags:
+    default: "tag:warp"
+    pattern: '^(tag:[A-Za-z][A-Za-z0-9-]*(,tag:[A-Za-z][A-Za-z0-9-]*)*)?$'
+    description: ACL tags, comma-separated; empty joins untagged
+  servePort:
+    default: "3773"
+    pattern: '^(6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3})?$'
+    description: Port to serve on the tailnet; empty serves nothing
+  hostname:
+    default: ""
+    pattern: '^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)?$'
+    description: Node name; empty uses the sandbox name
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@1
+    config:
+      install:
+        allow:
+          - pkgs.tailscale.com
+          - deb.debian.org
+      runtime:
+        allow:
+          - tailscale.com
+          - "*.tailscale.com"
+          - "*.tailscale.io"
+          - acme-v02.api.letsencrypt.org
+
+  - type: com.docker.sandbox/long-running@1
+
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      install:
+        - description: Install Tailscale, jq and qrencode
+          user: "0"
+          command: |
+            set -eu
+            case "$(uname -m)" in
+              x86_64) arch=amd64; want='${{ kit.args.sha256Amd64 }}' ;;
+              aarch64 | arm64) arch=arm64; want='${{ kit.args.sha256Arm64 }}' ;;
+              *) echo "Tailscale: unsupported architecture $(uname -m)" >&2; exit 1 ;;
+            esac
+            if ! command -v apt-get >/dev/null 2>&1; then
+              echo "Tailscale: this kit needs a Debian-based sandbox image (apt-get not found)" >&2
+              exit 1
+            fi
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq || { echo "Tailscale: apt-get update failed" >&2; exit 1; }
+            apt-get install -y -qq --no-install-recommends jq procps qrencode >/dev/null
+            rm -rf /var/lib/apt/lists/*
+            name="tailscale_${{ kit.args.version }}_${arch}"
+            url="https://pkgs.tailscale.com/stable/$name.tgz"
+            tmp="$(mktemp -d)"
+            trap 'rm -rf "$tmp"' EXIT
+            curl -fsSL --retry 4 --retry-delay 2 -o "$tmp/ts.tgz" "$url"
+            if [ -z "$want" ]; then
+              curl -fsSL --retry 4 --retry-delay 2 -o "$tmp/ts.sha256" "$url.sha256" \
+                || { echo "Tailscale: could not download $url.sha256 to check the tarball" >&2; exit 1; }
+              want="$(tr -d '[:space:]' <"$tmp/ts.sha256")"
+            fi
+            got="$(sha256sum "$tmp/ts.tgz" | cut -d' ' -f1)"
+            if [ "$got" != "$want" ]; then
+              echo "Tailscale: $name.tgz has SHA-256 $got, expected $want." >&2
+              echo "Changed version? Update sha256Arm64 and sha256Amd64 too." >&2
+              exit 1
+            fi
+            echo "Tailscale: $name.tgz SHA-256 verified" >&2
+            tar -xzf "$tmp/ts.tgz" -C "$tmp"
+            install -m 0755 "$tmp/$name/tailscale" "$tmp/$name/tailscaled" /usr/local/bin/
+            tailscale version
+        - description: Write the tailnet settings
+          user: "0"
+          command: |
+            set -eu
+            mkdir -p /etc/tailnet
+            {
+              printf 'TAILNET_TAGS=%s\n' '${{ kit.args.tags }}'
+              printf 'TAILNET_SERVE_PORT=%s\n' '${{ kit.args.servePort }}'
+              printf 'TAILNET_HOSTNAME=%s\n' '${{ kit.args.hostname }}'
+            } > /etc/tailnet/tailnet.env
+            chmod 0644 /etc/tailnet/tailnet.env
+        - description: Install the tailnet helper
+          user: "0"
+          command: |
+            set -eu
+            cat > /usr/local/bin/tailnet <<'TAILNET_SCRIPT'
+            #!/usr/bin/env bash
+            set -uo pipefail
+
+            usage() {
+              cat <<'EOF'
+            tailnet                   log in if needed, then serve the port
+            tailnet status            off | starting | needs-login <url> | needs-approval | needs-signature | stopped | running <url>
+            tailnet url               the node's https URL
+            tailnet serve             serve the port again and print the URL
+            tailnet qr                T3 Code pairing QR code for another device
+            tailnet pair <base-url>   T3 Code pairing link for <base-url>
+            tailnet sign-command      the Tailnet Lock signing command for this node
+            tailnet untag             log in without the ACL tag
+            tailnet logout            leave the tailnet
+            EOF
+            }
+
+            state_dir=/var/lib/tailscale
+            socket=/var/run/tailscale/tailscaled.sock
+            up_log=/var/log/tailscale-up.log
+            daemon_log=/var/log/tailscaled.log
+            t3_home=/home/agent/.t3code
+            up_mark=0
+            daemon_mark=0
+
+            [ -f /etc/tailnet/tailnet.env ] && . /etc/tailnet/tailnet.env
+            node_name="${TAILNET_HOSTNAME:-}"
+            [ -n "$node_name" ] || node_name="${SANDBOX_NAME:-$(uname -n)}"
+            sandbox_name="${SANDBOX_NAME:-$node_name}"
+            operator=agent
+            profile_tags="${TAILNET_TAGS:-}"
+            serve_port="${TAILNET_SERVE_PORT:-}"
+            tags_override_file="$state_dir/tags-override"
+
+            if [ "$(id -u)" -ne 0 ] && sudo -n true 2>/dev/null; then
+              as_root() { sudo -n "$@"; }
+            else
+              as_root() { "$@"; }
+            fi
+            ts() { as_root tailscale --socket="$socket" "$@"; }
+
+            read_setting() { as_root cat "$1" 2>/dev/null | sed -n 1p; }
+            write_setting() { printf '%s\n' "$2" | as_root tee "$1" >/dev/null 2>&1; }
+
+            tags="$profile_tags"
+            if [ "${TAILNET_UNTAGGED:-}" = 1 ]; then
+              tags=''
+            elif [ -n "$profile_tags" ] && [ "$(read_setting "$tags_override_file")" = "$profile_tags" ]; then
+              tags=''
+            fi
+
+            have_daemon() {
+              command -v tailscale >/dev/null 2>&1 && pgrep -x tailscaled >/dev/null 2>&1
+            }
+
+            wait_for_daemon() {
+              for _ in $(seq 1 "${1:-80}"); do
+                have_daemon && status_json >/dev/null && return 0
+                sleep 0.25
+              done
+              return 1
+            }
+
+            status_json() { ts status --json 2>/dev/null; }
+            status_jq() { status_json | jq "$@" 2>/dev/null; }
+            backend_state() { status_jq -r '.BackendState // empty'; }
+            auth_url() { status_jq -r '.AuthURL // empty'; }
+            dns_name() { status_jq -r '.Self.DNSName // empty' | sed 's/\.$//'; }
+            self_tags() { status_jq -r '(.Self.Tags // []) | join(",")'; }
+            https_enabled() { status_jq -e '(.CertDomains // []) | length > 0' >/dev/null; }
+
+            lock_json() { ts lock status --json 2>/dev/null; }
+            locked_out() { lock_json | jq -e '.Enabled == true and .NodeKeySigned == false' >/dev/null 2>&1; }
+            sign_command() {
+              lock_json \
+                | jq -r 'select(.NodeKey != null and .PublicKey != null) | "tailscale lock sign \(.NodeKey) \(.PublicKey)"' 2>/dev/null \
+                | sed 's/ nlpub:/ tlpub:/'
+            }
+
+            node_url() {
+              local name
+              name="$(dns_name)"
+              [ -n "$name" ] || return 1
+              if https_enabled; then
+                printf 'https://%s\n' "$name"
+              else
+                printf 'http://%s\n' "$name"
+              fi
+            }
+
+            line_count() { as_root wc -l "$1" 2>/dev/null | awk '{print $1}'; }
+
+            start_login() {
+              local untagged="${TAILNET_UNTAGGED:-}"
+              [ -n "$tags" ] || untagged=1
+              TAILNET_UNTAGGED="$untagged" "$0" _login "$@" </dev/null >/dev/null 2>&1 &
+              disown 2>/dev/null || true
+            }
+
+            background_login() {
+              local up=(up --reset --hostname="$node_name" --operator="$operator")
+              [ -z "$tags" ] || up+=(--advertise-tags="$tags")
+              ts "${up[@]}" "$@" 2>&1 | as_root tee -a "$up_log" >/dev/null
+              [ "${PIPESTATUS[0]}" -eq 0 ] || return 1
+              ensure_serve 2>&1 >/dev/null | as_root tee -a "$up_log" >/dev/null
+            }
+
+            mark_logs() {
+              up_mark="$(line_count "$up_log")"
+              daemon_mark="$(line_count "$daemon_log")"
+            }
+
+            stop_pending_logins() {
+              as_root pkill -f "^tailscale --socket=$socket up " >/dev/null 2>&1 || true
+            }
+
+            restart_login() {
+              local old url
+              old="$(auth_url)"
+              stop_pending_logins
+              mark_logs
+              start_login "$@"
+              for _ in $(seq 1 40); do
+                url="$(auth_url)"
+                [ -n "$url" ] && [ "$url" != "$old" ] && break
+                [ "$(backend_state)" = "Running" ] && break
+                sleep 0.5
+              done
+            }
+
+            login_refused_for_tags() {
+              local recent
+              [ -n "$tags" ] || return 1
+              recent="$(
+                as_root tail -n "+$((${up_mark:-0} + 1))" "$up_log" 2>/dev/null
+                as_root tail -n "+$((${daemon_mark:-0} + 1))" "$daemon_log" 2>/dev/null
+              )"
+              grep -qiE 'requested tags|invalid or not permitted' <<< "$recent"
+            }
+
+            serve_dst() {
+              local IFS=, tag dst=''
+              for tag in $1; do
+                dst="${dst:+$dst, }\"$tag:$2\""
+              done
+              printf '%s' "$dst"
+            }
+
+            policy_reminder() {
+              local owners='' tag
+              [ -n "$tags" ] || return 0
+              local IFS=,
+              for tag in $tags; do
+                owners="${owners:+$owners, }\"$tag\": [\"autogroup:admin\"]"
+              done
+              unset IFS
+              printf '\nACL tag %s needs this in your tailnet policy (https://login.tailscale.com/admin/acls/file):\n\n' "$tags"
+              printf '    "tagOwners": { %s },\n    "acls": [\n      { "action": "accept", "src": ["autogroup:member"], "dst": [%s] }\n    ]\n' "$owners" "$(serve_dst "$tags" 443)"
+              printf '\n  Without "tagOwners" the login is refused; without the "acls" rule no device can reach this node.\n'
+              printf '  (port 80 if HTTPS certificates are off)\n'
+            }
+
+            tag_help() {
+              local first_tag="${tags%%,*}"
+              cat <<EOF
+
+            Your tailnet refused the ACL tag ($tags). Either:
+
+              1. Add it at https://login.tailscale.com/admin/acls/file, then log in again:
+                   "tagOwners": { "$first_tag": ["autogroup:admin"] }
+                   { "action": "accept", "src": ["autogroup:member"], "dst": ["$first_tag:443"] }
+
+              2. Join untagged, as one of your own devices.
+
+            EOF
+            }
+
+            drop_tags() {
+              write_setting "$tags_override_file" "$profile_tags" \
+                || printf 'Warning: could not save the untagged choice in %s.\n' "$state_dir" >&2
+              tags=''
+            }
+
+            print_status() {
+              local state url
+              have_daemon || { printf 'off\n'; return 0; }
+              state="$(backend_state)"
+              case "$state" in
+                Running)
+                  if locked_out; then
+                    printf 'needs-signature\n'
+                  else
+                    url="$(node_url)" || url=''
+                    printf 'running %s\n' "$url"
+                  fi
+                  ;;
+                NeedsLogin)
+                  url="$(auth_url)"
+                  printf 'needs-login %s\n' "${url:--}"
+                  ;;
+                NeedsMachineAuth) printf 'needs-approval\n' ;;
+                Stopped) printf 'stopped\n' ;;
+                *) printf 'starting\n' ;;
+              esac
+            }
+
+            ensure_serve() {
+              local listen=--http=80 out
+              have_daemon || return 1
+              [ "$(backend_state)" = "Running" ] || return 1
+              if [ -n "$serve_port" ]; then
+                https_enabled && listen=--https=443
+                if ! out="$(as_root timeout 20 tailscale --socket="$socket" serve --bg "$listen" "http://127.0.0.1:$serve_port" </dev/null 2>&1)"; then
+                  printf 'tailscale serve did not publish port %s:\n%s\n' "$serve_port" "${out:-(no output; it timed out after 20 seconds)}" >&2
+                  return 1
+                fi
+              fi
+              node_url
+            }
+
+            reach_hint() {
+              local own_tags first_tag port=80
+              https_enabled && port=443
+              own_tags="$(self_tags)"
+              [ -n "$own_tags" ] || return 0
+              status_jq -e '(.Peer // {}) | length == 0' >/dev/null || return 0
+              first_tag="${own_tags%%,*}"
+              cat >&2 <<EOF
+
+            Warning: this tagged node ($own_tags) sees no other device, so nothing can reach it. Add under "acls"
+            at https://login.tailscale.com/admin/acls/file:
+
+              { "action": "accept", "src": ["autogroup:member"], "dst": ["$first_tag:$port"] }
+
+            EOF
+            }
+
+            not_on_tailnet() {
+              printf 'Not on the tailnet. Log in: sbx exec -it %s tailnet\n' "$sandbox_name" >&2
+            }
+
+            pair_link() {
+              local base="$1" pairing as_operator=()
+              if ! command -v t3 >/dev/null 2>&1; then
+                printf 'T3 Code is not installed in this sandbox (add the t3code kit).\n' >&2
+                return 1
+              fi
+              [ "$(id -un)" = "$operator" ] || as_operator=(sudo -n -H -u "$operator")
+              pairing="$(${as_operator[@]+"${as_operator[@]}"} t3 auth pairing create --base-dir "$t3_home" --base-url "$base" --ttl 15m --label "$node_name" --json 2>&1)"
+              printf '%s\n' "$pairing" | sed -n 's/.*"pairUrl": *"\([^"]*\)".*/\1/p' | sed -n 1p | grep . \
+                || { printf 'Could not mint a pairing link:\n%s\n' "$pairing" >&2; return 1; }
+            }
+
+            pair_qr() {
+              local base pair_url
+              if [ -z "$serve_port" ]; then
+                printf 'servePort is empty, so there is nothing to pair.\n' >&2
+                return 1
+              fi
+              base="$(ensure_serve)" || { not_on_tailnet; return 1; }
+              pair_url="$(pair_link "$base")" || return 1
+              printf 'Tailnet:  %s\nPair:     %s   (valid 15 minutes)\n\n' "$base" "$pair_url"
+              qrencode -t ANSIUTF8 -m 2 "$pair_url"
+              printf 'Scan it with the device you want to pair (it must be on your tailnet).\n'
+              reach_hint
+            }
+
+            wait_for_auth_url() {
+              local url old="${1:-}"
+              for _ in $(seq 1 30); do
+                url="$(auth_url)"
+                if [ -n "$url" ] && [ "$url" != "$old" ]; then printf '%s\n' "$url"; return 0; fi
+                [ "$(backend_state)" = "Running" ] && return 0
+                sleep 0.5
+              done
+              return 1
+            }
+
+            read_key() {
+              local key='' rc=0
+              if [ -t 0 ]; then
+                read -r -s -n 1 -t 1 key 2>/dev/null || rc=$?
+              else
+                read -r -n 1 -t 1 key 2>/dev/null || rc=$?
+              fi
+              printf '%s' "$key"
+              [ "$rc" -eq 1 ] && return 9
+              return 0
+            }
+
+            client_gone() {
+              printf 'Input closed, so not waiting here; the login keeps going in the background (check: tailnet status).\n' >&2
+              exit 1
+            }
+
+            wait_for_login() {
+              local state key announced=false shown="${1:-}"
+              for _ in $(seq 1 900); do
+                state="$(backend_state)"
+                [ "$state" = "Running" ] && return 0
+                [ -z "$shown" ] && [ -n "$(auth_url)" ] && return 5
+                if [ "$state" = "NeedsMachineAuth" ] && [ "$announced" = false ]; then
+                  printf 'Waiting for approval at https://login.tailscale.com/admin/machines\n'
+                  announced=true
+                fi
+                login_refused_for_tags && return 2
+                key="$(read_key)" || client_gone
+                case "$key" in
+                  u | U) [ -n "$tags" ] && return 3 ;;
+                  r | R) return 4 ;;
+                esac
+              done
+              return 1
+            }
+
+            ask_after_refusal() {
+              local answer=''
+              [ -t 0 ] || return 1
+              printf '[r] new login link after fixing the policy, [u] join untagged, any other key stops: '
+              read -r -n 1 answer || true
+              printf '\n'
+              case "$answer" in
+                r | R) return 4 ;;
+                u | U) return 3 ;;
+              esac
+              return 1
+            }
+
+            wait_for_signature() {
+              local command key
+              locked_out || return 0
+              command="$(sign_command)"
+              printf '\nTailnet Lock: sign "%s" on a device with a trusted key:\n\n  %s\n\n' "$node_name" "${command:-tailscale lock sign <node key from: tailscale lock status>}"
+              if [ -t 0 ]; then
+                printf 'Waiting for the signature (press [s] to stop waiting)...\n'
+              else
+                printf 'Waiting for the signature...\n'
+              fi
+              for _ in $(seq 1 450); do
+                locked_out || { printf 'Signed.\n'; return 0; }
+                key="$(read_key)" || client_gone
+                case "$key" in s | S) break ;; esac
+              done
+              locked_out || return 0
+              printf 'Still locked out. Run `tailnet` again once the node is signed (see: tailnet sign-command).\n' >&2
+              return 1
+            }
+
+            show_login_link() {
+              printf '\nLog in "%s"%s:\n\n  %s\n\n' "$node_name" "${tags:+ (tag $tags)}" "$1"
+              printf 'Waiting for the login to complete (Ctrl-C to stop waiting)...\n'
+              [ -t 0 ] || return 0
+              if [ -n "$tags" ]; then
+                printf 'If the tag is refused: [u] joins untagged, [r] gives a new link after fixing the policy.\n'
+              else
+                printf 'Press [r] if you need a new login link.\n'
+              fi
+            }
+
+            report_connected() {
+              local url connected_tags
+              connected_tags="$(self_tags)"
+              if ! url="$(ensure_serve)"; then
+                printf 'Connected as %s, but publishing port %s failed. Try again with: tailnet serve\n' "$(dns_name)" "$serve_port" >&2
+                return 1
+              fi
+              if [ -n "$serve_port" ]; then
+                printf 'Connected as %s%s, serving port %s at:\n\n  %s\n' "$(dns_name)" "${connected_tags:+ ($connected_tags)}" "$serve_port" "$url"
+                command -v t3 >/dev/null 2>&1 && printf '\nPair a device: sbx exec -it %s tailnet qr\n' "$sandbox_name"
+              else
+                printf 'Connected as %s%s (%s).\n' "$(dns_name)" "${connected_tags:+ ($connected_tags)}" "$url"
+              fi
+              reach_hint
+            }
+
+            login_interactive() {
+              local url rc
+              if ! wait_for_daemon; then
+                printf 'tailscaled is not running. It starts with the sandbox; check: sudo tail %s\n' "$daemon_log" >&2
+                return 1
+              fi
+              if [ "$(backend_state)" = "Running" ]; then
+                printf 'Already on the tailnet as %s.\n' "$(dns_name)"
+              elif [ "$(backend_state)" = "NeedsMachineAuth" ]; then
+                printf 'Waiting for the approval (Ctrl-C to stop waiting)...\n'
+                wait_for_login -
+              else
+                url="$(auth_url)"
+                stop_pending_logins
+                mark_logs
+                start_login
+                wait_for_auth_url "$url" >/dev/null || true
+                policy_reminder
+                while [ "$(backend_state)" != "Running" ]; do
+                  url="$(auth_url)"
+                  if [ -n "$url" ]; then
+                    show_login_link "$url"
+                  else
+                    printf 'Waiting for tailscaled to produce a login link (see %s)...\n' "$up_log"
+                  fi
+                  wait_for_login "$url"
+                  rc=$?
+                  if [ "$rc" -eq 2 ]; then
+                    tag_help
+                    ask_after_refusal
+                    rc=$?
+                  fi
+                  case "$rc" in
+                    0) break ;;
+                    5) continue ;;
+                    3)
+                      drop_tags
+                      printf 'Joining without an ACL tag...\n'
+                      restart_login --force-reauth
+                      ;;
+                    4)
+                      printf 'Requesting a new login link...\n'
+                      restart_login --force-reauth
+                      ;;
+                    *) break ;;
+                  esac
+                done
+              fi
+              if [ "$(backend_state)" != "Running" ]; then
+                printf 'Still not connected (state: %s). Run `tailnet` again to log in' "$(backend_state)" >&2
+                [ -n "$tags" ] && printf ', or `tailnet untag` to join without the ACL tag (%s)' "$tags" >&2
+                printf '.\n' >&2
+                return 1
+              fi
+              wait_for_signature || return 1
+              report_connected
+            }
+
+            run_daemon() {
+              local args
+              mkdir -p "$state_dir" "$(dirname "$socket")"
+              chmod 0700 "$state_dir"
+              touch "$up_log" "$daemon_log"
+              chmod 0600 "$up_log" "$daemon_log"
+              args=(--state="$state_dir/tailscaled.state" --statedir="$state_dir" --socket="$socket")
+              [ -c /dev/net/tun ] || args+=(--tun=userspace-networking)
+              while :; do
+                [ "$(wc -c 2>/dev/null <"$daemon_log" || echo 0)" -lt 5000000 ] || { mv -f "$daemon_log" "$daemon_log.1"; touch "$daemon_log"; chmod 0600 "$daemon_log"; }
+                tailscaled "${args[@]}" >>"$daemon_log" 2>&1
+                printf 'tailnet: tailscaled exited (%s); restarting\n' "$?" >>"$daemon_log"
+                sleep 2
+              done
+            }
+
+            boot() {
+              wait_for_daemon 240 || return 1
+              for _ in $(seq 1 240); do
+                case "$(backend_state)" in
+                  Running)
+                    ensure_serve >>"$up_log" 2>&1
+                    return 0
+                    ;;
+                  NeedsLogin | NeedsMachineAuth | Stopped) return 0 ;;
+                esac
+                sleep 0.25
+              done
+            }
+
+            cmd_untag() {
+              have_daemon || { printf 'tailscaled is not running in this sandbox.\n' >&2; return 1; }
+              if [ -z "$tags" ]; then
+                printf 'This sandbox already logs in without an ACL tag.\n'
+              elif [ "$(backend_state)" = "Running" ]; then
+                printf 'Logged in with the tag; run `tailnet logout`, then `tailnet untag`.\n'
+                return 0
+              else
+                drop_tags
+              fi
+              login_interactive
+            }
+
+            cmd_logout() {
+              command -v tailscale >/dev/null 2>&1 || return 0
+              if ! wait_for_daemon 120; then
+                printf 'tailscaled is not answering; remove the node in the Tailscale admin console.\n' >&2
+                return 1
+              fi
+              stop_pending_logins
+              for _ in $(seq 1 40); do
+                case "$(backend_state)" in
+                  NoState | '') sleep 0.5 ;;
+                  *) break ;;
+                esac
+              done
+              if [ "$(backend_state)" != "NeedsLogin" ]; then
+                ts serve reset >/dev/null 2>&1 || true
+                ts logout || { printf 'tailscale logout failed; remove the node in the Tailscale admin console.\n' >&2; return 1; }
+              fi
+              as_root rm -f "$tags_override_file" 2>/dev/null || true
+            }
+
+            case "${1:-login}" in
+              login | up) login_interactive ;;
+              daemon) run_daemon ;;
+              boot) boot ;;
+              _login)
+                shift
+                background_login "$@"
+                ;;
+              status) print_status ;;
+              url)
+                state="$(print_status | cut -d' ' -f1)"
+                [ "$state" = "running" ] || { printf 'The node is %s. Log in: sbx exec -it %s tailnet\n' "$state" "$sandbox_name" >&2; exit 1; }
+                node_url
+                ;;
+              serve)
+                url="$(ensure_serve)" || { not_on_tailnet; exit 1; }
+                printf '%s\n' "$url"
+                ;;
+              qr) pair_qr ;;
+              pair)
+                [ -n "${2:-}" ] || { printf 'Usage: tailnet pair <base-url>\n' >&2; exit 1; }
+                pair_link "$2"
+                ;;
+              sign-command)
+                locked_out || exit 0
+                sign_command
+                ;;
+              untag) cmd_untag ;;
+              logout | down) cmd_logout ;;
+              -h | --help | help) usage ;;
+              *)
+                printf 'Unknown command: %s (try: tailnet help)\n' "$1" >&2
+                exit 1
+                ;;
+            esac
+            TAILNET_SCRIPT
+            chmod 0755 /usr/local/bin/tailnet
+      startup:
+        - description: Run tailscaled
+          user: "0"
+          background: true
+          command: exec /usr/local/bin/tailnet daemon
+        - description: Rejoin the tailnet and publish the serve port
+          user: "0"
+          background: true
+          command: exec /usr/local/bin/tailnet boot

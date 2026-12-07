@@ -1,0 +1,16 @@
+schemaVersion: "1"
+name: t3-local
+agent: claude
+
+args:
+  t3Port:
+    default: "3773"
+    pattern: "(6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3})"
+    description: Host port for T3 Code
+
+kits:
+  - ../../kits/t3code
+
+ports:
+  - sandbox: 3773
+    host: ${{ env.args.t3Port }}
