@@ -23,6 +23,10 @@ From anywhere: `make alias` adds `sbxk` to your shell (`~/.zshrc` or `~/.bashrc`
 ```bash
 sbxk create my-box                                   # envs/t3-tailnet
 sbxk create my-box t3-local --env-arg t3Port=3780    # another declaration and host port
+sbxk login my-box                                    # Tailscale login link
+sbxk qr my-box                                       # pair a phone over the tailnet
+sbxk pair my-box                                     # pair this browser
+sbxk shell my-box
 sbxk rm my-box
 ```
 

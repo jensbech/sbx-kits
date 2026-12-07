@@ -9,13 +9,33 @@ _sbxk_port_taken() {
 
 _sbxk() {
   if [ $# -lt 2 ]; then
-    printf 'sbxk create|plan|rm <sandbox> [env] [sbx env args]   envs:' >&2
-    local e
-    for e in "$SBX_KITS"/envs/*/; do printf ' %s' "$(basename "$e")" >&2; done
-    printf '\n' >&2
+    local e envs=''
+    for e in "$SBX_KITS"/envs/*/; do envs="$envs $(basename "$e")"; done
+    cat >&2 <<EOF
+sbxk create my-box [env] [sbx env args]   create a sandbox (env:$envs; default t3-tailnet)
+sbxk plan my-box [env]                    show what create would do
+sbxk login my-box                         log in to Tailscale: approve the printed link
+sbxk qr my-box                            QR code to pair your phone with T3 Code over the tailnet
+sbxk pair my-box                          link to pair this browser with T3 Code
+sbxk shell my-box                         shell in the sandbox
+sbxk rm my-box [env]                      log out of the tailnet and remove the sandbox
+
+First time: sbxk create my-box && sbxk login my-box && sbxk qr my-box
+EOF
     return 1
   fi
   local cmd="$1" name="$2" env=t3-tailnet decl want port
+  case "$cmd" in
+    login) sbx exec -it "$name" tailnet; return ;;
+    qr) sbx exec -it "$name" tailnet qr; return ;;
+    shell) sbx exec -it "$name" bash -l; return ;;
+    pair)
+      port="$(sbx port ls "$name" 2>/dev/null | awk 'NR > 1 && $3 == 3773 { print $2 }' | sed -n 1p)"
+      [ -n "$port" ] || { printf 'sbxk: %s publishes no port for T3 Code (see: sbx port ls %s)\n' "$name" "$name" >&2; return 1; }
+      sbx exec "$name" t3 auth pairing create --base-dir /home/agent/.t3code --base-url "http://localhost:$port" --ttl 15m | sed -n 's/^Pair URL: //p'
+      return
+      ;;
+  esac
   shift 2
   case "${1:-}" in
     '' | -*) ;;
