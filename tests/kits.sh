@@ -21,6 +21,7 @@ shellcheck="${SHELLCHECK:-shellcheck}"
 if command -v "$shellcheck" >/dev/null 2>&1; then
   step 'shellcheck'
   "$shellcheck" "${scripts[@]}" || fail=1
+  "$shellcheck" -s bash sbxk.sh || fail=1
 else
   step 'shellcheck skipped: not installed (or set SHELLCHECK=/path/to/shellcheck)'
 fi

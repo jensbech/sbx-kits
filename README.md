@@ -18,6 +18,14 @@ sbx stop my-box
 sbx env rm --name my-box envs/t3-tailnet       # logs out of the tailnet, then removes the sandbox
 ```
 
+From anywhere: `make alias` adds `sbxk` to your shell (`~/.zshrc` or `~/.bashrc`; `RC=` picks another file, `make unalias` removes it), pointing at this checkout:
+
+```bash
+sbxk create my-box                                   # envs/t3-tailnet
+sbxk create my-box t3-local --env-arg t3Port=3780    # another declaration and host port
+sbxk rm my-box
+```
+
 Without a declaration (`claude` is itself a kit, `docker.io/sbx/claude:latest`; its arguments only work here, not in a declaration):
 
 ```bash
@@ -65,5 +73,5 @@ HTTPS needs MagicDNS and HTTPS certificates; without them use port 80. UDP is bl
 ## Development
 
 - After editing `kits/tailscale/tailnet`, run `kits/embed-tailnet.sh`.
-- `tests/kits.sh`: shellcheck, kit validation, env plans, pinned checksums. CI runs it.
-- `tests/smoke.sh`: end to end on a real sandbox.
+- `make check` (`tests/kits.sh`): shellcheck, kit validation, env plans, pinned checksums. CI runs it.
+- `make smoke` (`tests/smoke.sh`): end to end on a real sandbox.
