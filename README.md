@@ -8,7 +8,7 @@ Kits and declarations for [Docker Sandboxes](https://docs.docker.com/ai/sandboxe
 
 ## Network (once per machine)
 
-`sbx` only allows an allowlist of dev services by default. To let agents browse, read docs and pull anything, while keeping every sandbox off what your Mac can reach locally, run `make network`, which applies:
+`sbx` only allows an allowlist of dev services by default. To let agents browse, read docs and pull anything, while keeping every sandbox off what your machine can reach locally, run `make network`, which applies:
 
 ```bash
 sbx policy allow network '**'
