@@ -8,12 +8,16 @@ Kits and declarations for [Docker Sandboxes](https://docs.docker.com/ai/sandboxe
 
 ## Network (once per machine)
 
-`sbx` only allows an allowlist of dev services by default. To let agents browse, read docs and pull anything, while keeping every sandbox off your tailnet (otherwise they'd reach it through your Mac's own Tailscale access):
+`sbx` only allows an allowlist of dev services by default. To let agents browse, read docs and pull anything, while keeping every sandbox off what your Mac can reach locally, run `make network`, which applies:
 
 ```bash
 sbx policy allow network '**'
-sbx policy deny network '100.64.0.0/10,fd7a:115c:a1e0::/48,**.ts.net'
+sbx policy deny network '100.64.0.0/10,fd7a:115c:a1e0::/48,**.ts.net'   # your tailnet
+sbx policy deny network '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'       # your local network
+sbx policy deny network 'localhost,127.0.0.0/8,::1/128'                  # services on the Mac (host.docker.internal)
 ```
+
+A sandbox's own `localhost`, Docker inside it, its published ports and the MCP gateway keep working.
 
 Deny wins, so tailnet hosts named in `reach` still go through the sandbox's own Tailscale connection only. `sbx policy log <sandbox>` shows what was blocked.
 

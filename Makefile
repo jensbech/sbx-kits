@@ -3,12 +3,13 @@ end := \# <<< sbx-kits <<<
 find_rc = rc="$(RC)"; if [ -z "$$rc" ]; then case "$${SHELL:-}" in *zsh) rc="$$HOME/.zshrc" ;; *) rc="$$HOME/.bashrc" ;; esac; fi
 
 .DEFAULT_GOAL := help
-.PHONY: help alias unalias check smoke
+.PHONY: help alias unalias network check smoke
 
 help:
 	@printf '%s\n' \
 	  'make alias     add sbxk to ~/.zshrc or ~/.bashrc (RC=<file> for another), pointing at this checkout' \
 	  'make unalias   remove it' \
+	  'make network   sbx rules for every sandbox: allow the internet, deny your tailnet, local network and the Mac' \
 	  'make check     tests/kits.sh' \
 	  'make smoke     tests/smoke.sh (creates and removes a real sandbox)'
 
@@ -17,6 +18,12 @@ alias: unalias
 
 unalias:
 	@$(find_rc); [ ! -f "$$rc" ] || { tmp="$$(mktemp)" && sed '/^# >>> sbx-kits >>>$$/,/^# <<< sbx-kits <<<$$/d' "$$rc" >"$$tmp" && cat "$$tmp" >"$$rc"; rm -f "$$tmp"; }
+
+network:
+	sbx policy allow network '**'
+	sbx policy deny network '100.64.0.0/10,fd7a:115c:a1e0::/48,**.ts.net'
+	sbx policy deny network '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'
+	sbx policy deny network 'localhost,127.0.0.0/8,::1/128'
 
 check:
 	tests/kits.sh
