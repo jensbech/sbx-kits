@@ -3,7 +3,7 @@
 Kits and declarations for [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`).
 
 - `kits/t3code`: [T3 Code](https://github.com/pingdotgg/t3code) on port 3773 in the sandbox.
-- `kits/tailscale`: the sandbox as its own tailnet node, serving T3 Code at `https://<sandbox>.<tailnet>.ts.net`. `tailnet help` inside lists its commands.
+- `kits/tailscale`: the sandbox as its own tailnet node, serving T3 Code at `https://<sandbox>.<tailnet>.ts.net`. Inbound-only unless you name hosts in `reach` ([Tailnet policy](#tailnet-policy)). `tailnet help` inside lists its commands.
 - `envs/t3-local`, `envs/t3-tailnet`: declarations (host ports 3773, 3774), with Claude on `opus` and `high` effort.
 
 ## Commands
@@ -23,6 +23,7 @@ From anywhere: `make alias` adds `sbxk` to your shell (`~/.zshrc` or `~/.bashrc`
 ```bash
 sbxk create my-box                                   # envs/t3-tailnet
 sbxk create my-box t3-local --env-arg t3Port=3780    # another declaration and host port
+sbxk create my-box --env-arg tags=tag:warp-git --env-arg reach=git.<tailnet>.ts.net   # may reach one tailnet host
 sbxk login my-box                                    # Tailscale login link
 sbxk qr my-box                                       # pair a phone over the tailnet
 sbxk pair my-box                                     # pair this browser
