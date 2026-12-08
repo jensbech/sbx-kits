@@ -1,54 +1,66 @@
 # sbx-kits
 
-Kits and declarations for [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`).
+Kits and environments for [Docker Sandboxes](https://docs.docker.com/ai/sandboxes/) (`sbx`) that run [T3 Code](https://github.com/pingdotgg/t3code) with Claude inside a sandbox. You need `sbx`, `make` and a Tailscale account.
 
-- `kits/t3code`: [T3 Code](https://github.com/pingdotgg/t3code) on port 3773 in the sandbox.
-- `kits/tailscale`: the sandbox as its own tailnet node, serving T3 Code at `https://<sandbox>.<tailnet>.ts.net`. Inbound-only unless you name hosts in `reach` ([Tailnet policy](#tailnet-policy)). `tailnet help` inside lists its commands.
-- `envs/t3-local`, `envs/t3-tailnet`: declarations (host ports 3773, 3774), with Claude on `opus` and `high` effort.
+A **kit** is a plugin for one feature. An **environment** (`envs/`) bundles kits and settings. Your **tailnet** is your private Tailscale network.
 
-## Network (once per machine)
+| Path | Provides |
+| --- | --- |
+| `kits/t3code` | T3 Code on port 3773 |
+| `kits/tailscale` | The sandbox as a tailnet node serving T3 Code at `https://<sandbox>.<tailnet>.ts.net`. Accepts connections only, unless `reach` names hosts. |
+| `envs/t3-local` | T3 Code on host port 3773; Claude on `opus`, `high` effort |
+| `envs/t3-tailnet` | The same, plus the tailscale kit, on host port 3774 |
 
-`sbx` only allows an allowlist of dev services by default. To let agents browse, read docs and pull anything, while keeping every sandbox off what your machine can reach locally, run `make network`, which applies:
+## 1. Network (once per machine)
+
+`make network` lets sandboxes reach the internet and blocks your tailnet, your local network and the host:
 
 ```bash
 sbx policy allow network '**'
 sbx policy deny network '100.64.0.0/10,fd7a:115c:a1e0::/48,**.ts.net'   # your tailnet
 sbx policy deny network '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'       # your local network
-sbx policy deny network 'localhost,127.0.0.0/8,::1/128'                  # services on the host (host.docker.internal)
+sbx policy deny network 'localhost,127.0.0.0/8,::1/128'                  # the host
 ```
 
-A sandbox's own `localhost`, Docker inside it, its published ports and the MCP gateway keep working.
+When a deny and an allow both match, the deny applies. The sandbox's own `localhost`, Docker, published ports and the MCP gateway keep working. A `reach` host is reachable only through the sandbox's Tailscale connection. `sbx policy log <sandbox>` shows what was blocked.
 
-Deny wins, so tailnet hosts named in `reach` still go through the sandbox's own Tailscale connection only. `sbx policy log <sandbox>` shows what was blocked.
+## 2. Shortcut (optional)
 
-## Commands
+`make alias` adds `sbxk` to your shell config: `~/.zshrc`, `~/.bash_profile` on macOS, or `~/.bashrc` elsewhere. Set `RC=` to use another file, and run `make unalias` to remove it.
 
-```bash
-sbx env create --name my-box envs/t3-tailnet  # my-box: any sandbox name; --env-arg t3Port=3780 for another host port
-sbx exec -it my-box tailnet                    # log in to the tailnet
-sbx exec -it my-box tailnet qr                 # pair a phone over the tailnet
-sbx exec my-box t3 auth pairing create --base-dir /home/agent/.t3code --base-url http://localhost:3774   # pair this browser
-sbx exec -it my-box bash                       # shell
-sbx stop my-box
-sbx env rm --name my-box envs/t3-tailnet       # logs out of the tailnet, then removes the sandbox
-```
+## 3. Create a sandbox
 
-From anywhere: `make alias` adds `sbxk` to your shell (`~/.zshrc` or `~/.bashrc`; `RC=` picks another file, `make unalias` removes it), pointing at this checkout:
+With `sbxk`:
 
 ```bash
 sbxk create my-box                                   # envs/t3-tailnet
 sbxk create my-box t3-local --env-arg t3Port=3780    # another declaration and host port
-sbxk create my-box --env-arg tags=tag:warp-git --env-arg reach=git.<tailnet>.ts.net   # may reach one tailnet host
-sbxk login my-box                                    # Tailscale login link
+sbxk create my-box --env-arg tags=tag:warp-git --env-arg reach=git.<tailnet>.ts.net
+sbxk plan my-box                                     # show what create would do
+sbxk login my-box                                    # open the Tailscale link and approve it
 sbxk qr my-box                                       # pair a phone over the tailnet
 sbxk pair my-box                                     # pair this browser
 sbxk shell my-box
-sbxk rm my-box
+sbxk rm my-box                                       # logs out of the tailnet, then removes the sandbox
 ```
 
-If the declaration's host port is taken, `sbxk` picks the next free one and prints it.
+If the declaration's default port is taken, `sbxk` picks the next free one and prints it. An explicit `t3Port` that is taken is an error.
 
-The agent is a kit too: `claude` is `docker.io/sbx/claude:latest`, and the declarations set its `model` and `reasoningEffort` in `kits:`. Override them with `--kit-arg claude.model=sonnet`. Without a declaration:
+With plain `sbx`:
+
+```bash
+sbx env create --name my-box envs/t3-tailnet   # --env-arg t3Port=3780 for another port
+sbx exec -it my-box tailnet                     # log in (approve the link)
+sbx exec -it my-box tailnet qr                  # pair a phone over the tailnet
+sbx exec my-box t3 auth pairing create --base-dir /home/agent/.t3code --base-url http://localhost:3774   # pair this browser (3774 is the t3Port)
+sbx exec -it my-box bash -l
+sbx stop my-box
+sbx env rm --name my-box envs/t3-tailnet        # logs out of the tailnet, then removes the sandbox
+```
+
+Remove sandboxes with `sbx env rm`, not `sbx rm`. Only `env rm` runs the tailnet logout. With `sbx rm`, run `sbx exec my-box tailnet logout` first, or the node stays in your tailnet.
+
+### Without a declaration
 
 ```bash
 sbx create claude --name my-box -p 3780:3773 \
@@ -56,7 +68,9 @@ sbx create claude --name my-box -p 3780:3773 \
   --kit ./kits/t3code --kit ./kits/tailscale
 ```
 
-From GitHub, after allowing the repo as a kit source once:
+### From GitHub
+
+Allow the repo as a kit source once, then reference the kits by URL:
 
 ```bash
 sbx settings set kit.allowedSources '["docker.io/","dhi.io/","github.com/jensbech/sbx-kits"]'
@@ -66,23 +80,27 @@ sbx create claude --name my-box -p 3780:3773 \
   --kit "git+https://github.com/jensbech/sbx-kits#ref=main&dir=kits/tailscale"
 ```
 
-Before a plain `sbx rm`, run `sbx exec my-box tailnet logout`, or the node stays in your tailnet.
+If you forked the repo, use your own GitHub account in place of `jensbech`.
+
+The agent is a kit too (`docker.io/sbx/claude:latest`). The environments set its `model` and `reasoningEffort`. With plain `sbx create`, change the model with `--kit-arg claude.model=sonnet`.
 
 ## Kit arguments
 
 | Kit | Argument | Default |
 | --- | --- | --- |
 | claude | `model` | Claude Code's default |
-| claude | `reasoningEffort` | Claude Code's default (`low` … `max`, `auto`) |
+| claude | `reasoningEffort` | Claude Code's default (`low` to `max`, or `auto`) |
 | tailscale | `tags` | `tag:warp` (required) |
-| tailscale | `servePort` | `3773` (empty: serve nothing) |
-| tailscale | `hostname` | the sandbox name |
-| tailscale | `reach` | empty: inbound only; `forgejo,git.example.ts.net` lets the sandbox connect to those tailnet hosts |
-| t3code, tailscale | `version`, `sha256…` | pinned; change together |
+| tailscale | `servePort` | `3773`. Empty serves nothing. |
+| tailscale | `hostname` | The sandbox name |
+| tailscale | `reach` | Empty: accept connections only. `forgejo,git.example.ts.net` lets the sandbox connect to those tailnet hosts. |
+| t3code, tailscale | `version`, `sha256…` | Pinned in the kit YAML. Change them together; `make check` verifies them against the publishers. |
+
+Environments also take `t3Port`, the host port for T3 Code.
 
 ## Tailnet policy
 
-The node is inbound-only: your devices reach T3 Code on it, it reaches nothing on the tailnet. Tailscale denies whatever no rule allows, so it's enough that no rule has `tag:warp` (or `autogroup:tagged`, or `*`) as `src`. Remove the allow-all rule, then:
+Your devices can connect to the node, but the node starts no connections of its own. Tailscale denies anything no rule allows, so check that no rule lists `tag:warp` (or `autogroup:tagged`, or `*`) as a source. In the Tailscale admin console, under Access controls, remove any allow-all rule, then add:
 
 ```json
 "tagOwners": { "tag:warp": ["autogroup:admin"] },
@@ -91,7 +109,7 @@ The node is inbound-only: your devices reach T3 Code on it, it reaches nothing o
 ]
 ```
 
-Optional guard: a `tests` entry is checked every time the policy is saved, and the save is refused if it fails. This one stops a later rule from letting sandboxes reach your `tag:service` machines:
+Optional: a `tests` entry that Tailscale checks on every policy save. This one fails if a later rule lets sandboxes reach your `tag:service` machines:
 
 ```json
 "tests": [
@@ -99,16 +117,22 @@ Optional guard: a `tests` entry is checked every time the policy is saved, and t
 ]
 ```
 
-- The node always joins with its tag (never as one of your devices, which would get your access).
-- The policy is the boundary: the agent has `sudo` in the sandbox. Beyond it, `tailscaled` runs in userspace mode without a proxy, and the kit denies `100.64.0.0/10`, `fd7a:115c:a1e0::/48` and `*.ts.net` through `sbx`'s proxy.
+- The node joins with its tag only. Joining as one of your own devices would give it your access.
+- Your Tailscale policy is what restricts the node. The agent has `sudo` in the sandbox, and the kit blocks `100.64.0.0/10`, `fd7a:115c:a1e0::/48` and `**.ts.net` through `sbx`'s proxy.
+- The grants above allow `tcp:443`. Without HTTPS certificates the node serves plain HTTP on port 80, so allow `tcp:80` instead. UDP is blocked, so traffic goes through Tailscale's relays.
 
-### Reaching a tailnet machine
+### Reaching one tailnet machine
 
-To let some sandboxes reach one machine, say a git server at `git.<tailnet>.ts.net`, while the rest stay inbound-only:
+To let some sandboxes reach one machine, such as a git server at `git.<tailnet>.ts.net`:
 
-1. Add two tags to `tagOwners` and save: `"tag:warp-git"` for those sandboxes, `"tag:git"` for the machine.
-2. Give the machine `tag:git` alongside its other tags: in the admin console, Machines → ⋯ → Edit ACL tags. If it runs a Tailscale container, also add the tag to its `--advertise-tags`, or a restart drops it.
-3. Allow it in the policy (`tcp:22` only if the machine serves SSH on its tailnet address):
+1. Add the tags to `tagOwners`: `tag:warp-git` for those sandboxes and `tag:git` for the machine.
+
+   ```json
+   "tagOwners": { "tag:warp": ["autogroup:admin"], "tag:warp-git": ["autogroup:admin"], "tag:git": ["autogroup:admin"] }
+   ```
+
+2. Add `tag:git` to the machine (admin console: Machines, then ⋯, then Edit ACL tags). If it runs as a Tailscale container, also add it to `--advertise-tags`, or a restart drops it.
+3. Allow the traffic. Include `tcp:22` only if the machine serves SSH on its tailnet address:
 
    ```json
    "grants": [
@@ -120,19 +144,17 @@ To let some sandboxes reach one machine, say a git server at `git.<tailnet>.ts.n
    ]
    ```
 
-4. Create the sandbox with that tag and the machine's full name:
+4. Create the sandbox with that tag and the machine's full name, then log in:
 
    ```bash
    sbxk create my-box --env-arg tags=tag:warp-git --env-arg reach=git.<tailnet>.ts.net
    sbxk login my-box
    ```
 
-`tailscaled` then serves a SOCKS5/HTTP proxy on `localhost:1055` in the sandbox, and SSH and git send the `reach` hosts through it: `git clone https://git.<tailnet>.ts.net/<owner>/<repo>.git`. Other tools need the proxy themselves (`curl -x socks5h://localhost:1055`, or `HTTPS_PROXY=http://localhost:1055`); without it `sbx` blocks them. The kit tells the agent this in its `CLAUDE.md`. Policies can't name machines by MagicDNS name, so use a tag (or a `hosts` IP).
-
-HTTPS needs MagicDNS and HTTPS certificates; without them use port 80. UDP is blocked, so traffic uses Tailscale's relays.
+With `reach` set, `tailscaled` serves a SOCKS5 and HTTP proxy on `localhost:1055`. SSH to a `reach` host uses a `ProxyCommand`, and git's HTTP(S) traffic goes through the proxy. Other tools need the proxy set explicitly, for example `curl -x socks5h://localhost:1055`. Policies can't match machines by MagicDNS name, so use a tag or a `hosts` IP.
 
 ## Development
 
-- After editing `kits/tailscale/tailnet`, run `kits/embed-tailnet.sh`.
-- `make check` (`tests/kits.sh`): shellcheck, kit validation, env plans, pinned checksums. CI runs it.
-- `make smoke` (`tests/smoke.sh`): end to end on a real sandbox.
+- After editing `kits/tailscale/tailnet`, run `kits/embed-tailnet.sh` to copy it into the kit YAML.
+- `make check`: shellcheck, kit validation, env plans and pinned checksums. CI runs it.
+- `make smoke`: runs `tests/smoke.sh` end to end on a real sandbox.

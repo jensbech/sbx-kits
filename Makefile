@@ -1,6 +1,6 @@
 begin := \# >>> sbx-kits >>>
 end := \# <<< sbx-kits <<<
-find_rc = rc="$(RC)"; if [ -z "$$rc" ]; then case "$${SHELL:-}" in *zsh) rc="$$HOME/.zshrc" ;; *) rc="$$HOME/.bashrc" ;; esac; fi
+find_rc = rc="$(RC)"; if [ -z "$$rc" ]; then case "$${SHELL:-}" in *zsh) rc="$$HOME/.zshrc" ;; *) if [ "$$(uname)" = Darwin ]; then rc="$$HOME/.bash_profile"; else rc="$$HOME/.bashrc"; fi ;; esac; fi
 
 .DEFAULT_GOAL := help
 .PHONY: help alias unalias network check smoke
