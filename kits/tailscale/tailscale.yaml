@@ -175,9 +175,6 @@ capabilities:
             fi
             ts() { as_root tailscale --socket="$socket" "$@"; }
 
-            read_setting() { as_root cat "$1" 2>/dev/null | sed -n 1p; }
-            write_setting() { printf '%s\n' "$2" | as_root tee "$1" >/dev/null 2>&1; }
-
             tags="$profile_tags"
 
             have_daemon() {
@@ -282,7 +279,6 @@ capabilities:
               for tag in $tags; do
                 owners="${owners:+$owners, }\"$tag\": [\"autogroup:admin\"]"
               done
-              unset IFS
               printf '\nACL tag %s needs this in your tailnet policy (https://login.tailscale.com/admin/acls/file):\n\n' "$tags"
               printf '    "tagOwners": { %s },\n    "acls": [\n      { "action": "accept", "src": ["autogroup:member"], "dst": [%s] }\n    ]\n' "$owners" "$(serve_dst "$tags" 443)"
               printf '\n  Without "tagOwners" the login is refused; without the "acls" rule no device can reach this node.\n'

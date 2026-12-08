@@ -16,16 +16,15 @@ cleanup() {
   sbx stop "$name" >/dev/null 2>&1 || true
   sbx env rm --force --no-input "${env_args[@]}" "$env_dir" >/dev/null 2>&1 || sbx rm -f "$name" >/dev/null 2>&1 || true
 }
-trap cleanup EXIT
-
 command -v sbx >/dev/null 2>&1 || fail 'sbx is not installed'
 sbx inspect "$name" >/dev/null 2>&1 && fail "a sandbox named $name already exists"
+trap cleanup EXIT
 
 step "sbx env create makes $name from $env_dir"
 sbx env create --force --no-input "${env_args[@]}" "$env_dir" >/dev/null || fail 'sbx env create failed'
 
 wait_t3() {
-  for _ in $(seq 1 60); do
+  for _ in {1..60}; do
     [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/")" = 200 ] && return 0
     sleep 1
   done
@@ -50,7 +49,7 @@ case "$(sbx exec "$name" tailnet status </dev/null)" in
 esac
 
 step 'without reach the node is inbound-only: userspace, no proxy, tailnet addresses denied'
-flags="$(sbx exec "$name" pgrep -a tailscaled </dev/null)"
+flags="$(sbx exec "$name" pgrep -a tailscaled </dev/null)" || fail "tailscaled is not running"
 case "$flags" in *--tun=userspace-networking*) ;; *) fail "tailscaled is not in userspace mode: $flags" ;; esac
 case "$flags" in *--socks5-server*) fail "tailscaled serves a proxy without reach: $flags" ;; esac
 code="$(sbx exec "$name" curl -s -o /dev/null -m 8 -w '%{http_code}' http://100.101.102.103/ </dev/null || true)"
@@ -61,15 +60,15 @@ sbx exec "$name" cat /usr/local/bin/tailnet | cmp -s - kits/tailscale/tailnet ||
 
 step 'tailscaled runs and waits for a login'
 status=''
-for _ in $(seq 1 40); do
-  status="$(sbx exec "$name" tailnet status)"
+for _ in {1..40}; do
+  status="$(sbx exec "$name" tailnet status 2>/dev/null || true)"
   case "$status" in needs-login* | running*) break ;; esac
   sleep 0.5
 done
 case "$status" in needs-login* | running*) printf '    %s\n' "$status" ;; *) fail "tailnet status: $status" ;; esac
 
 wait_tailscaled() {
-  for _ in $(seq 1 40); do
+  for _ in {1..40}; do
     sbx exec "$name" pgrep -x tailscaled >/dev/null 2>&1 && return 0
     sleep 0.5
   done
@@ -97,7 +96,7 @@ sbx exec -i "$name" tailnet <"$fifo" >"$out_file" 2>&1 &
 client=$!
 exec 3>"$fifo"
 rm -f "$fifo"
-for _ in $(seq 1 80); do
+for _ in {1..80}; do
   grep -q 'https://login.tailscale.com/' "$out_file" && break
   sleep 0.5
 done
