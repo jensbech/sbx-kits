@@ -14,7 +14,7 @@ Kits and declarations for [Docker Sandboxes](https://docs.docker.com/ai/sandboxe
 sbx policy allow network '**'
 sbx policy deny network '100.64.0.0/10,fd7a:115c:a1e0::/48,**.ts.net'   # your tailnet
 sbx policy deny network '10.0.0.0/8,172.16.0.0/12,192.168.0.0/16'       # your local network
-sbx policy deny network 'localhost,127.0.0.0/8,::1/128'                  # services on the Mac (host.docker.internal)
+sbx policy deny network 'localhost,127.0.0.0/8,::1/128'                  # services on the host (host.docker.internal)
 ```
 
 A sandbox's own `localhost`, Docker inside it, its published ports and the MCP gateway keep working.

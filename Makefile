@@ -9,7 +9,7 @@ help:
 	@printf '%s\n' \
 	  'make alias     add sbxk to ~/.zshrc or ~/.bashrc (RC=<file> for another), pointing at this checkout' \
 	  'make unalias   remove it' \
-	  'make network   sbx rules for every sandbox: allow the internet, deny your tailnet, local network and the Mac' \
+	  'make network   sbx rules for every sandbox: allow the internet, deny your tailnet, local network and the host' \
 	  'make check     tests/kits.sh' \
 	  'make smoke     tests/smoke.sh (creates and removes a real sandbox)'
 
