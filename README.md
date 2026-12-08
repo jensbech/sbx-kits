@@ -6,6 +6,17 @@ Kits and declarations for [Docker Sandboxes](https://docs.docker.com/ai/sandboxe
 - `kits/tailscale`: the sandbox as its own tailnet node, serving T3 Code at `https://<sandbox>.<tailnet>.ts.net`. Inbound-only unless you name hosts in `reach` ([Tailnet policy](#tailnet-policy)). `tailnet help` inside lists its commands.
 - `envs/t3-local`, `envs/t3-tailnet`: declarations (host ports 3773, 3774), with Claude on `opus` and `high` effort.
 
+## Network (once per machine)
+
+`sbx` only allows an allowlist of dev services by default. To let agents browse, read docs and pull anything, while keeping every sandbox off your tailnet (otherwise they'd reach it through your Mac's own Tailscale access):
+
+```bash
+sbx policy allow network '**'
+sbx policy deny network '100.64.0.0/10,fd7a:115c:a1e0::/48,**.ts.net'
+```
+
+Deny wins, so tailnet hosts named in `reach` still go through the sandbox's own Tailscale connection only. `sbx policy log <sandbox>` shows what was blocked.
+
 ## Commands
 
 ```bash
