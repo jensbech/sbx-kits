@@ -58,21 +58,60 @@ Before a plain `sbx rm`, run `sbx exec my-box tailnet logout`, or the node stays
 | --- | --- | --- |
 | claude | `model` | Claude Code's default |
 | claude | `reasoningEffort` | Claude Code's default (`low` … `max`, `auto`) |
-| tailscale | `tags` | `tag:warp` (empty: untagged) |
+| tailscale | `tags` | `tag:warp` (required) |
 | tailscale | `servePort` | `3773` (empty: serve nothing) |
 | tailscale | `hostname` | the sandbox name |
+| tailscale | `reach` | empty: inbound only; `forgejo,git.example.ts.net` lets the sandbox connect to those tailnet hosts |
 | t3code, tailscale | `version`, `sha256…` | pinned; change together |
 
 ## Tailnet policy
 
-Remove the allow-all rule, then:
+The node is inbound-only: your devices reach T3 Code on it, it reaches nothing on the tailnet. Tailscale denies whatever no rule allows, so it's enough that no rule has `tag:warp` (or `autogroup:tagged`, or `*`) as `src`. Remove the allow-all rule, then:
 
 ```json
 "tagOwners": { "tag:warp": ["autogroup:admin"] },
-"acls": [
-  { "action": "accept", "src": ["autogroup:member"], "dst": ["tag:warp:443"] }
+"grants": [
+  { "src": ["autogroup:member"], "dst": ["tag:warp"], "ip": ["tcp:443"] }
 ]
 ```
+
+Optional guard: a `tests` entry is checked every time the policy is saved, and the save is refused if it fails. This one stops a later rule from letting sandboxes reach your `tag:service` machines:
+
+```json
+"tests": [
+  { "src": "tag:warp", "deny": ["tag:service:22", "tag:service:443"] }
+]
+```
+
+- The node always joins with its tag (never as one of your devices, which would get your access).
+- The policy is the boundary: the agent has `sudo` in the sandbox. Beyond it, `tailscaled` runs in userspace mode without a proxy, and the kit denies `100.64.0.0/10`, `fd7a:115c:a1e0::/48` and `*.ts.net` through `sbx`'s proxy.
+
+### Reaching a tailnet machine
+
+To let some sandboxes reach one machine, say a git server at `git.<tailnet>.ts.net`, while the rest stay inbound-only:
+
+1. Add two tags to `tagOwners` and save: `"tag:warp-git"` for those sandboxes, `"tag:git"` for the machine.
+2. Give the machine `tag:git` alongside its other tags: in the admin console, Machines → ⋯ → Edit ACL tags. If it runs a Tailscale container, also add the tag to its `--advertise-tags`, or a restart drops it.
+3. Allow it in the policy (`tcp:22` only if the machine serves SSH on its tailnet address):
+
+   ```json
+   "grants": [
+     { "src": ["autogroup:member"], "dst": ["tag:warp", "tag:warp-git"], "ip": ["tcp:443"] },
+     { "src": ["tag:warp-git"], "dst": ["tag:git"], "ip": ["tcp:443", "tcp:22"] }
+   ],
+   "tests": [
+     { "src": "tag:warp-git", "accept": ["tag:git:443"] }
+   ]
+   ```
+
+4. Create the sandbox with that tag and the machine's full name:
+
+   ```bash
+   sbxk create my-box --env-arg tags=tag:warp-git --env-arg reach=git.<tailnet>.ts.net
+   sbxk login my-box
+   ```
+
+`tailscaled` then serves a SOCKS5/HTTP proxy on `localhost:1055` in the sandbox, and SSH and git send the `reach` hosts through it: `git clone https://git.<tailnet>.ts.net/<owner>/<repo>.git`. Other tools need the proxy themselves (`curl -x socks5h://localhost:1055`, or `HTTPS_PROXY=http://localhost:1055`); without it `sbx` blocks them. The kit tells the agent this in its `CLAUDE.md`. Policies can't name machines by MagicDNS name, so use a tag (or a `hosts` IP).
 
 HTTPS needs MagicDNS and HTTPS certificates; without them use port 80. UDP is blocked, so traffic uses Tailscale's relays.
 

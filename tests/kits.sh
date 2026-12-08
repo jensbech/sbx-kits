@@ -32,7 +32,7 @@ if command -v sbx >/dev/null 2>&1; then
     sbx kit validate "./${kit%/}" >/dev/null || { printf 'invalid kit: %s\n' "$kit" >&2; fail=1; }
   done
   step 'sbx kit validate rejects bad tailscale arguments'
-  for arg in 'tags=nope' 'tags=tag:a;id' 'tags=tag:-x' 'tags=tag:1' 'servePort=65536' 'hostname=-x' 'hostname=x-'; do
+  for arg in 'tags=' 'tags=nope' 'tags=tag:a;id' 'tags=tag:-x' 'tags=tag:1' 'servePort=65536' 'hostname=-x' 'hostname=x-' 'reach=a;b' 'reach=-x'; do
     if sbx kit validate ./kits/tailscale --kit-arg "$arg" >/dev/null 2>&1; then
       printf 'accepted bad argument: %s\n' "$arg" >&2
       fail=1

@@ -10,7 +10,6 @@ tailnet serve             serve the port again and print the URL
 tailnet qr                T3 Code pairing QR code for another device
 tailnet pair <base-url>   T3 Code pairing link for <base-url>
 tailnet sign-command      the Tailnet Lock signing command for this node
-tailnet untag             log in without the ACL tag
 tailnet logout            leave the tailnet
 EOF
 }
@@ -30,7 +29,7 @@ sandbox_name="${SANDBOX_NAME:-$node_name}"
 operator=agent
 profile_tags="${TAILNET_TAGS:-}"
 serve_port="${TAILNET_SERVE_PORT:-}"
-tags_override_file="$state_dir/tags-override"
+reach="${TAILNET_REACH:-}"
 
 if [ "$(id -u)" -ne 0 ] && sudo -n true 2>/dev/null; then
   as_root() { sudo -n "$@"; }
@@ -43,11 +42,6 @@ read_setting() { as_root cat "$1" 2>/dev/null | sed -n 1p; }
 write_setting() { printf '%s\n' "$2" | as_root tee "$1" >/dev/null 2>&1; }
 
 tags="$profile_tags"
-if [ "${TAILNET_UNTAGGED:-}" = 1 ]; then
-  tags=''
-elif [ -n "$profile_tags" ] && [ "$(read_setting "$tags_override_file")" = "$profile_tags" ]; then
-  tags=''
-fi
 
 have_daemon() {
   command -v tailscale >/dev/null 2>&1 && pgrep -x tailscaled >/dev/null 2>&1
@@ -91,15 +85,13 @@ node_url() {
 line_count() { as_root wc -l "$1" 2>/dev/null | awk '{print $1}'; }
 
 start_login() {
-  local untagged="${TAILNET_UNTAGGED:-}"
-  [ -n "$tags" ] || untagged=1
-  TAILNET_UNTAGGED="$untagged" "$0" _login "$@" </dev/null >/dev/null 2>&1 &
+  "$0" _login "$@" </dev/null >/dev/null 2>&1 &
   disown 2>/dev/null || true
 }
 
 background_login() {
-  local up=(up --reset --hostname="$node_name" --operator="$operator")
-  [ -z "$tags" ] || up+=(--advertise-tags="$tags")
+  [ -n "$tags" ] || return 1
+  local up=(up --reset --hostname="$node_name" --operator="$operator" --advertise-tags="$tags")
   ts "${up[@]}" "$@" 2>&1 | as_root tee -a "$up_log" >/dev/null
   [ "${PIPESTATUS[0]}" -eq 0 ] || return 1
   ensure_serve 2>&1 >/dev/null | as_root tee -a "$up_log" >/dev/null
@@ -164,21 +156,11 @@ tag_help() {
   local first_tag="${tags%%,*}"
   cat <<EOF
 
-Your tailnet refused the ACL tag ($tags). Either:
-
-  1. Add it at https://login.tailscale.com/admin/acls/file, then log in again:
-       "tagOwners": { "$first_tag": ["autogroup:admin"] }
-       { "action": "accept", "src": ["autogroup:member"], "dst": ["$first_tag:443"] }
-
-  2. Join untagged, as one of your own devices.
+Your tailnet refused the ACL tag ($tags). Add it at https://login.tailscale.com/admin/acls/file, then press [r]:
+  "tagOwners": { "$first_tag": ["autogroup:admin"] }
+  { "action": "accept", "src": ["autogroup:member"], "dst": ["$first_tag:443"] }
 
 EOF
-}
-
-drop_tags() {
-  write_setting "$tags_override_file" "$profile_tags" \
-    || printf 'Warning: could not save the untagged choice in %s.\n' "$state_dir" >&2
-  tags=''
 }
 
 print_status() {
@@ -306,7 +288,6 @@ wait_for_login() {
     login_refused_for_tags && return 2
     key="$(read_key)" || client_gone
     case "$key" in
-      u | U) [ -n "$tags" ] && return 3 ;;
       r | R) return 4 ;;
     esac
   done
@@ -316,12 +297,11 @@ wait_for_login() {
 ask_after_refusal() {
   local answer=''
   [ -t 0 ] || return 1
-  printf '[r] new login link after fixing the policy, [u] join untagged, any other key stops: '
+  printf '[r] new login link after fixing the policy, any other key stops: '
   read -r -n 1 answer || true
   printf '\n'
   case "$answer" in
     r | R) return 4 ;;
-    u | U) return 3 ;;
   esac
   return 1
 }
@@ -350,11 +330,7 @@ show_login_link() {
   printf '\nLog in "%s"%s:\n\n  %s\n\n' "$node_name" "${tags:+ (tag $tags)}" "$1"
   printf 'Waiting for the login to complete (Ctrl-C to stop waiting)...\n'
   [ -t 0 ] || return 0
-  if [ -n "$tags" ]; then
-    printf 'If the tag is refused: [u] joins untagged, [r] gives a new link after fixing the policy.\n'
-  else
-    printf 'Press [r] if you need a new login link.\n'
-  fi
+  printf 'Press [r] for a new login link (after fixing the policy, if the tag is refused).\n'
 }
 
 report_connected() {
@@ -375,6 +351,10 @@ report_connected() {
 
 login_interactive() {
   local url rc
+  if [ -z "$tags" ]; then
+    printf 'No ACL tag set (kit argument tags); refusing to join untagged.\n' >&2
+    return 1
+  fi
   if ! wait_for_daemon; then
     printf 'tailscaled is not running. It starts with the sandbox; check: sudo tail %s\n' "$daemon_log" >&2
     return 1
@@ -408,11 +388,6 @@ login_interactive() {
       case "$rc" in
         0) break ;;
         5) continue ;;
-        3)
-          drop_tags
-          printf 'Joining without an ACL tag...\n'
-          restart_login --force-reauth
-          ;;
         4)
           printf 'Requesting a new login link...\n'
           restart_login --force-reauth
@@ -422,9 +397,7 @@ login_interactive() {
     done
   fi
   if [ "$(backend_state)" != "Running" ]; then
-    printf 'Still not connected (state: %s). Run `tailnet` again to log in' "$(backend_state)" >&2
-    [ -n "$tags" ] && printf ', or `tailnet untag` to join without the ACL tag (%s)' "$tags" >&2
-    printf '.\n' >&2
+    printf 'Still not connected (state: %s). Run `tailnet` again to log in.\n' "$(backend_state)" >&2
     return 1
   fi
   wait_for_signature || return 1
@@ -437,8 +410,8 @@ run_daemon() {
   chmod 0700 "$state_dir"
   touch "$up_log" "$daemon_log"
   chmod 0600 "$up_log" "$daemon_log"
-  args=(--state="$state_dir/tailscaled.state" --statedir="$state_dir" --socket="$socket")
-  [ -c /dev/net/tun ] || args+=(--tun=userspace-networking)
+  args=(--state="$state_dir/tailscaled.state" --statedir="$state_dir" --socket="$socket" --tun=userspace-networking)
+  [ -z "$reach" ] || args+=(--socks5-server=localhost:1055 --outbound-http-proxy-listen=localhost:1055)
   while :; do
     [ "$(wc -c 2>/dev/null <"$daemon_log" || echo 0)" -lt 5000000 ] || { mv -f "$daemon_log" "$daemon_log.1"; touch "$daemon_log"; chmod 0600 "$daemon_log"; }
     tailscaled "${args[@]}" >>"$daemon_log" 2>&1
@@ -461,19 +434,6 @@ boot() {
   done
 }
 
-cmd_untag() {
-  have_daemon || { printf 'tailscaled is not running in this sandbox.\n' >&2; return 1; }
-  if [ -z "$tags" ]; then
-    printf 'This sandbox already logs in without an ACL tag.\n'
-  elif [ "$(backend_state)" = "Running" ]; then
-    printf 'Logged in with the tag; run `tailnet logout`, then `tailnet untag`.\n'
-    return 0
-  else
-    drop_tags
-  fi
-  login_interactive
-}
-
 cmd_logout() {
   command -v tailscale >/dev/null 2>&1 || return 0
   if ! wait_for_daemon 120; then
@@ -491,7 +451,6 @@ cmd_logout() {
     ts serve reset >/dev/null 2>&1 || true
     ts logout || { printf 'tailscale logout failed; remove the node in the Tailscale admin console.\n' >&2; return 1; }
   fi
-  as_root rm -f "$tags_override_file" 2>/dev/null || true
 }
 
 case "${1:-login}" in
@@ -521,7 +480,6 @@ case "${1:-login}" in
     locked_out || exit 0
     sign_command
     ;;
-  untag) cmd_untag ;;
   logout | down) cmd_logout ;;
   -h | --help | help) usage ;;
   *)

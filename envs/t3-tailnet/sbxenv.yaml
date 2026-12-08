@@ -9,8 +9,12 @@ args:
     description: Host port for T3 Code
   tags:
     default: "tag:warp"
-    pattern: "(tag:[A-Za-z][A-Za-z0-9-]*(,tag:[A-Za-z][A-Za-z0-9-]*)*)?"
-    description: ACL tags; empty joins untagged
+    pattern: "tag:[A-Za-z][A-Za-z0-9-]*(,tag:[A-Za-z][A-Za-z0-9-]*)*"
+    description: ACL tags; required
+  reach:
+    default: ""
+    pattern: "([A-Za-z0-9][A-Za-z0-9.-]*(,[A-Za-z0-9][A-Za-z0-9.-]*)*)?"
+    description: Tailnet hosts the sandbox may connect to; empty is inbound only
 
 kits:
   - source: docker.io/sbx/claude:latest
@@ -21,6 +25,7 @@ kits:
   - source: ../../kits/tailscale
     args:
       tags: "${{ env.args.tags }}"
+      reach: "${{ env.args.reach }}"
 
 ports:
   - sandbox: 3773

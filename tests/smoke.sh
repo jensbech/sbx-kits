@@ -49,6 +49,13 @@ case "$(sbx exec "$name" tailnet status </dev/null)" in
   *) fail 'tailnet status is not needs-login' ;;
 esac
 
+step 'without reach the node is inbound-only: userspace, no proxy, tailnet addresses denied'
+flags="$(sbx exec "$name" pgrep -a tailscaled </dev/null)"
+case "$flags" in *--tun=userspace-networking*) ;; *) fail "tailscaled is not in userspace mode: $flags" ;; esac
+case "$flags" in *--socks5-server*) fail "tailscaled serves a proxy without reach: $flags" ;; esac
+code="$(sbx exec "$name" curl -s -o /dev/null -m 8 -w '%{http_code}' http://100.101.102.103/ </dev/null || true)"
+[ "$code" = 403 ] || fail "a tailnet address was not denied (HTTP $code)"
+
 step 'tailnet helper matches the source'
 sbx exec "$name" cat /usr/local/bin/tailnet | cmp -s - kits/tailscale/tailnet || fail 'embedded tailnet differs'
 
