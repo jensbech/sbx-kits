@@ -26,6 +26,9 @@ kits:
     args:
       tags: "${{ env.args.tags }}"
       reach: "${{ env.args.reach }}"
+  - source: ../../kits/git-credentials
+    args:
+      hosts: "${{ env.args.reach }}"
 
 ports:
   - sandbox: 3773

@@ -8,8 +8,9 @@ A **kit** is a plugin for one feature. An **environment** (`envs/`) bundles kits
 | --- | --- |
 | `kits/t3code` | T3 Code on port 3773 |
 | `kits/tailscale` | The sandbox as a tailnet node serving T3 Code at `https://<sandbox>.<tailnet>.ts.net`. Accepts connections only, unless `reach` names hosts. |
+| `kits/git-credentials` | git stores HTTPS credentials for the named hosts. `sbxk git` loads a token into the sandbox. |
 | `envs/t3-local` | T3 Code on host port 3773; Claude on `opus`, `high` effort |
-| `envs/t3-tailnet` | The same, plus the tailscale kit, on host port 3774 |
+| `envs/t3-tailnet` | The same, plus the tailscale and git-credentials kits, on host port 3774 |
 
 ## 1. Network (once per machine)
 
@@ -40,6 +41,7 @@ sbxk plan my-box                                     # show what create would do
 sbxk login my-box                                    # open the Tailscale link and approve it
 sbxk qr my-box                                       # pair a phone over the tailnet
 sbxk pair my-box                                     # pair this browser
+sbxk git my-box                                      # give git a token for the reach host
 sbxk shell my-box
 sbxk rm my-box                                       # logs out of the tailnet, then removes the sandbox
 ```
@@ -94,9 +96,10 @@ The agent is a kit too (`docker.io/sbx/claude:latest`). The environments set its
 | tailscale | `servePort` | `3773`. Empty serves nothing. |
 | tailscale | `hostname` | The sandbox name |
 | tailscale | `reach` | Empty: accept connections only. `forgejo,git.example.ts.net` lets the sandbox connect to those tailnet hosts. |
+| git-credentials | `hosts` | Empty. `t3-tailnet` sets it to `reach`. |
 | t3code, tailscale | `version`, `sha256…` | Pinned in the kit YAML. Change them together; `make check` verifies them against the publishers. |
 
-Environments also take `t3Port`, the host port for T3 Code.
+Environments take `t3Port`, the host port for T3 Code. `t3-tailnet` also takes `tags` and `reach`.
 
 ## Tailnet policy
 
@@ -150,6 +153,14 @@ To let some sandboxes reach one machine, such as a git server at `git.<tailnet>.
    sbxk create my-box --env-arg tags=tag:warp-git --env-arg reach=git.<tailnet>.ts.net
    sbxk login my-box
    ```
+
+5. Give git a token for the machine, such as a Forgejo access token with repository access:
+
+   ```bash
+   sbxk git my-box
+   ```
+
+   The first time, `sbxk` asks for your username and token and saves them in `~/.config/sbx-kits/git-credentials` (mode 600). After that it reuses them for every new sandbox. It loads them into the sandbox with `git credential approve`, so git keeps them in `/home/agent/.git-credentials`. The agent in the sandbox can read the token. To use a new token, delete its line from the file and run `sbxk git` again. With several `reach` hosts, name one: `sbxk git my-box <host>`.
 
 With `reach` set, `tailscaled` serves a SOCKS5 and HTTP proxy on `localhost:1055`. SSH to a `reach` host uses a `ProxyCommand`, and git's HTTP(S) traffic goes through the proxy. Other tools need the proxy set explicitly, for example `curl -x socks5h://localhost:1055`. Policies can't match machines by MagicDNS name, so use a tag or a `hosts` IP.
 

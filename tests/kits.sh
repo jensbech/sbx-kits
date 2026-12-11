@@ -47,6 +47,13 @@ if command -v sbx >/dev/null 2>&1; then
         fail=1
       fi
     done
+    step 'sbx kit validate rejects bad git-credentials arguments'
+    for arg in 'hosts=a;b' 'hosts=-x' 'hosts=a b'; do
+      if sbx kit validate ./kits/git-credentials --kit-arg "$arg" >/dev/null 2>&1; then
+        printf 'accepted bad argument: %s\n' "$arg" >&2
+        fail=1
+      fi
+    done
   fi
   step 'sbx env plan'
   for env in envs/*/; do
